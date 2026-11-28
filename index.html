@@ -72,6 +72,9 @@ dt{color:var(--mut)}dd{margin:0;font-weight:600;text-align:right}
 .conn h2{font-size:22px;margin:16px 0 6px}
 .conn p{color:var(--mut);margin:0 auto 20px;max-width:46ch}
 .conn .note{font-size:13.5px;margin-top:18px}
+.btnrow{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.btn.big{font-size:16px;padding:13px 22px;min-height:48px}
+.alert .lnk{padding:0 0 0 6px;color:inherit;font-weight:600}
 .lnk{background:none;border:0;color:var(--brand);font:inherit;font-size:14px;cursor:pointer;text-decoration:underline;padding:8px}
 #dash{display:grid;gap:16px}#dash.hide{display:none}
 footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 32px;color:var(--mut);font-size:12.5px;line-height:1.6}
@@ -97,13 +100,16 @@ footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 32px;color:var(--m
   <section class="card conn" id="conn">
     <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="31" fill="var(--soft)"/><path d="M24 22l16 12-8 6V18l8 6-16 12" fill="none" stroke="var(--brand)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <h2>Conectar con el monitor</h2>
-    <p id="connTxt">Enciende el monitor, activa el Bluetooth del celular y pulsa el botón. Elige <b>Monitor-PM25</b> en la lista.</p>
-    <button class="btn pri" id="btnBle">Conectar por Bluetooth</button>
-    <p class="note" id="connNote">Funciona en Chrome para Android, Windows, Mac y Linux. En iPhone usa el navegador Bluefy.</p>
+    <p id="connTxt"><b>Por internet</b> ves los datos desde cualquier red. <b>Por Bluetooth</b> te conectas directo al monitor cuando estás cerca.</p>
+    <div class="btnrow">
+      <button class="btn pri" id="btnNet">Ver por internet</button>
+      <button class="btn big" id="btnBle">Conectar por Bluetooth</button>
+    </div>
+    <p class="note" id="connNote">Bluetooth funciona en Chrome para Android, Windows, Mac y Linux. En iPhone usa el navegador Bluefy.</p>
     <button class="lnk" id="btnDemo">Ver demostración con datos simulados</button>
   </section>
 
-  <div class="alert" id="alert"></div>
+  <div class="alert" id="alert"><span id="alertTxt"></span><button class="lnk" id="alertBtn" style="display:none"></button></div>
 
   <div id="dash" class="hide">
     <section class="card hero">
@@ -149,13 +155,14 @@ footer{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px) 32px;color:var(--m
         <dl>
           <div><dt>Sensor</dt><dd id="dSen">—</dd></div>
           <div><dt>Conexión</dt><dd id="dCon">—</dd></div>
+          <div><dt>Internet del monitor</dt><dd id="dNet">—</dd></div>
           <div><dt>Señal WiFi</dt><dd id="dRssi">—</dd></div>
           <div><dt>Dirección IP</dt><dd class="num" id="dIp">—</dd></div>
           <div><dt>Tiempo activo</dt><dd class="num" id="dUp">—</dd></div>
           <div id="rBat" style="display:none"><dt>Batería</dt><dd class="num" id="dBat">—</dd></div>
           <div><dt>Última actualización</dt><dd class="num" id="dTs">—</dd></div>
         </dl>
-        <button class="btn" id="btnDisc" style="display:none;margin-top:14px;width:100%">Desconectar Bluetooth</button>
+        <button class="btn" id="btnCambiar" style="display:none;margin-top:14px;width:100%">Cambiar tipo de conexión</button>
       </div>
     </section>
   </div>
@@ -179,7 +186,7 @@ const CATS = [
 ];
 const catOf = v => CATS.findIndex(k => v <= k.max);
 const WIN = 15 * 60 * 1000;
-let hist = [], src = 'none', bleDev = null, pollT = null, demoT = null, lastOk = 0;
+let hist = [], src = 'none', bleDev = null, pollT = null, demoT = null, netT = null, mq = null, lastOk = 0;
 
 const f1 = v => (v == null || isNaN(v)) ? '—' : (Math.round(v * 10) / 10).toFixed(1);
 const f0 = v => (v == null || isNaN(v)) ? '—' : String(Math.round(v));
@@ -188,8 +195,20 @@ const upTxt = s => { s = Math.floor(s); const d = Math.floor(s / 86400), h = Mat
 const rssiTxt = r => r >= -60 ? 'Excelente' : r >= -70 ? 'Buena' : r >= -80 ? 'Regular' : 'Débil';
 
 function setMode(txt, st){ $('mode').textContent = txt; $('dot').className = 'dot ' + (st || ''); }
-function alertMsg(t){ const a = $('alert'); a.textContent = t || ''; a.classList.toggle('show', !!t); }
-function showDash(){ $('conn').classList.remove('show'); $('dash').classList.remove('hide'); }
+function alertMsg(t, btn, fn){
+  $('alertTxt').textContent = t || ''; $('alert').classList.toggle('show', !!t);
+  const b = $('alertBtn'); b.style.display = btn ? '' : 'none'; b.textContent = btn || ''; b.onclick = fn || null;
+}
+function showDash(){ $('conn').classList.remove('show'); $('dash').classList.remove('hide');
+  $('btnCambiar').style.display = (src === 'wifi') ? 'none' : ''; }
+function stopAll(){
+  const old = src; src = 'none';
+  clearInterval(pollT); clearInterval(demoT); clearInterval(netT);
+  if (mq){ try { mq.end(true); } catch(e){} mq = null; }
+  if (old === 'ble' && bleDev && bleDev.gatt.connected) bleDev.gatt.disconnect();
+  hist = []; alertMsg('');
+}
+function showConn(){ stopAll(); setMode('Desconectado', ''); $('dash').classList.add('hide'); $('conn').classList.add('show'); }
 
 function markerPos(v){
   const i = catOf(v), lo = i ? CATS[i-1].max : 0, hi = i < 3 ? CATS[i].max : 250;
@@ -216,7 +235,10 @@ function render(d){
   const sen = $('dSen');
   sen.textContent = d.cal ? 'Calentando' : d.sensor ? 'Operativo' : 'Sin datos';
   sen.className = d.cal ? 'wn' : d.sensor ? 'ok' : 'bad';
-  $('dCon').textContent = src === 'ble' ? 'Bluetooth' : src === 'demo' ? 'Simulación' : d.ap ? 'WiFi (punto de acceso propio)' : 'WiFi';
+  $('dCon').textContent = src === 'ble' ? 'Bluetooth' : src === 'net' ? 'Internet' : src === 'demo' ? 'Simulación' : d.ap ? 'WiFi (punto de acceso propio)' : 'WiFi';
+  const dn = $('dNet');
+  dn.textContent = d.mqtt == null ? '—' : d.mqtt ? 'Conectado' : 'Sin conexión';
+  dn.className = d.mqtt == null ? '' : d.mqtt ? 'ok' : 'wn';
   $('dRssi').textContent = d.wifi && !d.ap ? d.rssi + ' dBm · ' + rssiTxt(d.rssi) : d.ap ? 'Red propia del monitor' : 'Sin WiFi';
   $('dIp').textContent = d.ip || '—';
   $('dUp').textContent = upTxt(d.up || 0);
@@ -303,7 +325,7 @@ function parseBle(dv){
   const bat = dv.byteLength > 18 ? dv.getUint8(18) : 255;
   return { pm25: dv.getUint16(0, true), prom: dv.getUint16(2, true) / 10,
     min: mn === 65535 ? null : mn, max: mn === 65535 ? null : mx, promSes: ps === 65535 ? null : ps / 10,
-    sensor: !!(fl & 1), cal: !!(fl & 2), wifi: !!(fl & 4), ap: !!(fl & 8),
+    sensor: !!(fl & 1), cal: !!(fl & 2), wifi: !!(fl & 4), ap: !!(fl & 8), mqtt: !!(fl & 32),
     rssi: dv.getInt8(11), up: dv.getUint16(12, true) * 60,
     ip: (fl & 4) ? [14,15,16,17].map(i => dv.getUint8(i)).join('.') : '', bat: bat === 255 ? -1 : bat };
 }
@@ -313,7 +335,7 @@ async function bleConnect(){
   ch.addEventListener('characteristicvaluechanged', e => { render(parseBle(e.target.value)); });
   await ch.startNotifications();
   try { render(parseBle(await ch.readValue())); } catch(e){}
-  src = 'ble'; setMode('Bluetooth · en vivo', 'on'); alertMsg(''); $('btnDisc').style.display = '';
+  src = 'ble'; setMode('Bluetooth · en vivo', 'on'); alertMsg(''); showDash();
 }
 async function onBleLost(){
   if (src !== 'ble') return;
@@ -322,10 +344,10 @@ async function onBleLost(){
     await new Promise(r => setTimeout(r, 1500 + i * 1500));
     try { await bleConnect(); return; } catch(e){}
   }
-  setMode('Desconectado', ''); alertMsg('No se pudo reconectar. Acércate al monitor y vuelve a conectar.');
-  src = 'none'; $('conn').classList.add('show');
+  showConn(); alertMsg('No se pudo reconectar por Bluetooth. Acércate al monitor y vuelve a conectar.');
 }
 $('btnBle').onclick = async () => {
+  stopAll();
   try {
     bleDev = await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Monitor-PM25'}], optionalServices:[SVC]});
     bleDev.addEventListener('gattserverdisconnected', onBleLost);
@@ -336,12 +358,52 @@ $('btnBle').onclick = async () => {
     setMode('Desconectado', ''); alertMsg('No se pudo conectar: ' + (e && e.message ? e.message : e));
   }
 };
-$('btnDisc').onclick = () => { src = 'none'; if (bleDev && bleDev.gatt.connected) bleDev.gatt.disconnect();
-  $('btnDisc').style.display = 'none'; setMode('Desconectado', ''); $('conn').classList.add('show'); };
+$('btnCambiar').onclick = showConn;
+
+/* ---------- Fuente 4: internet (MQTT, desde cualquier red) ---------- */
+const BROKER = 'wss://broker.hivemq.com:8884/mqtt', TEMA = 'monitorpm25/aaaxelgueherr';
+function loadScript(u){ return new Promise((ok, ko) => { const sc = document.createElement('script'); sc.src = u; sc.onload = ok; sc.onerror = ko; document.head.appendChild(sc); }); }
+async function startInternet(){
+  stopAll(); src = 'net';
+  setMode('Conectando…', 'warn'); showDash();
+  $('msg').textContent = 'Conectando con el monitor por internet…';
+  try { if (!window.mqtt) await loadScript('https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js')
+          .catch(() => loadScript('https://unpkg.com/mqtt@5/dist/mqtt.min.js')); }
+  catch(e){ setMode('Sin internet', ''); alertMsg('No se pudo cargar la conexión por internet. Revisa la conexión de este dispositivo.', 'Usar Bluetooth', () => $('btnBle').click()); return; }
+  if (src !== 'net') return;
+  const t0 = Date.now(); let estado = '', lastLive = 0;
+  mq = window.mqtt.connect(BROKER, {clientId: 'panel-' + Math.random().toString(16).slice(2, 10), reconnectPeriod: 3000, connectTimeout: 10000, clean: true});
+  mq.on('connect', () => { mq.subscribe(TEMA + '/#'); setMode('Esperando datos…', 'warn'); });
+  mq.on('offline', () => setMode('Reconectando…', 'warn'));
+  mq.on('message', (topic, payload, packet) => {
+    if (src !== 'net') return;
+    const txt = payload.toString();
+    if (topic.endsWith('/estado')){ estado = txt; check(); return; }
+    let d; try { d = JSON.parse(txt); } catch(e){ return; }
+    if (topic.endsWith('/historial') && d.v && d.v.length){
+      const n = d.v.length, now = Date.now(), base = d.v.map((v, i) => ({t: now - (n - i) * d.int * 1000, v}));
+      hist = base.concat(hist.filter(p => p.t > base[n - 1].t + 2000)); draw(); return;
+    }
+    if (topic.endsWith('/datos')){
+      render(d);
+      if (!packet.retain){ lastLive = Date.now(); setMode('Internet · en vivo', 'on'); alertMsg(''); }
+    }
+  });
+  const check = () => {
+    if (src !== 'net') return;
+    const quiet = Date.now() - Math.max(lastLive, t0) > 12000;
+    if (estado === 'offline' || (quiet && mq && mq.connected)){
+      setMode('Monitor sin conexión', 'warn');
+      alertMsg('El monitor no está enviando datos por internet: revisa que esté encendido y conectado a un WiFi con internet. Lo que ves es el último dato recibido.', 'Usar Bluetooth', () => $('btnBle').click());
+    }
+  };
+  netT = setInterval(check, 3000);
+}
+$('btnNet').onclick = startInternet;
 
 /* ---------- Fuente 3: demostración ---------- */
 function startDemo(){
-  clearInterval(pollT); src = 'demo'; setMode('Demostración', 'warn');
+  stopAll(); src = 'demo'; setMode('Demostración', 'warn');
   alertMsg('Modo demostración: los datos son simulados.');
   let v = 16, t = Date.now() - WIN, mn = 99, mx = 0, sum = 0, n = 0, up = 1500;
   const next = () => { v = Math.max(3, v + (Math.random() - .48) * 2.2 + (v > 40 ? -1 : 0)); return v; };
@@ -360,15 +422,15 @@ $('btnDemo').onclick = startDemo;
   if (location.protocol === 'http:'){
     try { return startWifi(await getJSON('/api/datos', 3500)); } catch(e){}
   }
-  setMode('Desconectado', '');
-  $('conn').classList.add('show');
   const blocked = document.featurePolicy && document.featurePolicy.allowsFeature && !document.featurePolicy.allowsFeature('bluetooth');
   if (!navigator.bluetooth || blocked){
     $('btnBle').disabled = true; $('btnBle').style.opacity = .5;
-    $('connTxt').textContent = blocked
+    $('connNote').textContent = blocked
       ? 'Este visor no permite usar Bluetooth. Abre la página directamente en Chrome (pestaña propia).'
       : 'Este navegador no permite Bluetooth desde páginas web. Usa Chrome en Android o en computadora (por https), o Bluefy en iPhone.';
   }
+  if (location.protocol === 'https:') return startInternet();   // página publicada: entra directo por internet
+  showConn();
 })();
 }
 </script>
